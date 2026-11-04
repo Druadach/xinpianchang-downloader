@@ -2,6 +2,16 @@
 
 免登录解析新片场（xinpianchang.com）作品的真实视频直链，支持 4K / 2K / 1080P / 720P 最高码率一键下载与直链提取。
 
+## 🚀 一键安装
+
+[![Install](https://img.shields.io/badge/GreasyFork-一键安装-e50914?style=for-the-badge)](https://greasyfork.org/zh-CN/scripts/592015-%E6%96%B0%E7%89%87%E5%9C%BA-4k-%E8%B6%85%E6%B8%85%E8%A7%86%E9%A2%91%E6%97%A0%E6%8D%9F%E7%9B%B4%E9%93%BE%E4%B8%8B%E8%BD%BD%E5%8A%A9%E6%89%8B)
+
+安装地址（点开即装，也可直接访问短链 <https://greasyfork.org/zh-CN/scripts/592015>）：
+
+<https://greasyfork.org/zh-CN/scripts/592015-%E6%96%B0%E7%89%87%E5%9C%BA-4k-%E8%B6%85%E6%B8%85%E8%A7%86%E9%A2%91%E6%97%A0%E6%8D%9F%E7%9B%B4%E9%93%BE%E4%B8%8B%E8%BD%BD%E5%8A%A9%E6%89%8B>
+
+安装后打开任意新片场视频页即可使用；从 GreasyFork 安装可自动接收版本更新。
+
 ---
 
 ## ✨ 功能特性
@@ -17,9 +27,11 @@
 
 ## 📦 安装使用
 
-1. 安装浏览器脚本管理器插件：[Tampermonkey（油猴）](https://www.tampermonkey.net/)
-2. 新建脚本，粘贴 `xinpianchang-downloader.user.js` 全文并保存（或从 GreasyFork / GitHub Release 安装）。
+1. 安装浏览器脚本管理器插件：[Tampermonkey（油猴）](https://www.tampermonkey.net/)（Violentmonkey 亦可）。
+2. 打开 [GreasyFork 安装页](https://greasyfork.org/zh-CN/scripts/592015)，点击「安装此脚本」。
 3. 打开任意新片场视频播放页（如 `https://www.xinpianchang.com/a13557604`），右上角会自动弹出下载面板。
+
+> 也可手动安装：新建脚本，粘贴 [`xinpianchang-downloader.user.js`](xinpianchang-downloader.user.js) 全文并保存。
 
 ---
 
