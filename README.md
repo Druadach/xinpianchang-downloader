@@ -1,6 +1,8 @@
 # 新片场 4K/超清视频直链下载助手 (Tampermonkey Script)
 
-免登录解析新片场（xinpianchang.com）作品的真实视频直链，支持 4K / 2K / 1080P / 720P 最高码率一键下载与直链提取。
+免登录解析新片场（xinpianchang.com）作品的视频直链，支持 720P / 360P 一键下载与直链提取。
+
+> **2026-12 起**：新片场关闭了无签名 CDN 路径，并对匿名用户不再返回 1080P / 4K 的 `url` 与 `s3Url`，因此本脚本目前只能解析到 **720P / 360P**；1080P 及以上需登录账号。
 
 ## 🚀 一键安装
 
@@ -16,10 +18,9 @@
 
 ## ✨ 功能特性
 
-- 🚀 **免登录**：无需 VIP 账号即可解析作品的全部清晰度资源。
-- 🎬 **真 4K 原画**：最高支持 4K（3840×2160），同时支持 2K（2560×1440）、60fps 等规格。
-- ⚡ **绕过对象存储鉴权**：见下方「工作原理」——新片场的 `s3://` 私有桶直链会返回 `401 no authorization found`，脚本自动改走官方 CDN 无签名路径。
-- ✅ **直链可用性自检**：每个清晰度都会实际探测（状态码 + `ftyp` 文件头 + 总大小比对），面板上直接标注「直链可用 / 仅签名链接 / 未获取到直链」。
+- 🚀 **免登录**：无需 VIP 账号即可解析作品的公开清晰度资源（720P / 360P）。
+- ⚡ **带签名直链**：自动带上页面里的 `media_play_token` 调媒体接口，探测可用后给出直链。
+- ✅ **直链可用性自检**：每个清晰度都会实际探测（状态码 + `ftyp` 文件头 + 总大小比对），面板上直接标注「签名直链可用 / 无直链（需登录） / 未获取到直链」。
 - 📋 **一键复制直链**：可导入 IDM / Aria2 / 迅雷 / wget 等外部下载工具。
 - 🎨 **悬浮面板**：自适应 SPA 无刷新跳转，可拖动、可收起。
 
@@ -35,57 +36,25 @@
 
 ---
 
-## 🔧 工作原理（v2.0）
+## 🔧 工作原理（v2.1）
 
-### 问题：对象存储直链不可用
+### 2026-12 的变化
 
-旧版本把接口返回的 `s3Url` 直接拼成 UCloud 对象存储地址：
+1. **媒体接口要 token**：只带 `appKey` 会返回 `403 {"status":10031,"message":"invalid play token"}`。必须再带页面 `#__NEXT_DATA__` 里的 `detail.media_play_token` 和 `detail.media_play_expired_at`（约 2 小时过期）。
+2. **无签名 CDN 路径已封**：v2.0 依赖的 `https://us-xpc5-a.xpccdn.com/<key>` 现在返回 `403`，响应头 `x-exception-info: deny by request block rule`；`us-xpc5` / `us-xpc5-l2` 无签名访问返回 `remote auth failed, err: auth server response code 403`。
+3. **1080P / 4K 对匿名用户不再给地址**：媒体接口 `resource.progressive[]` 里 1080P 的 `url` 和 `s3Url` 都是空字符串，只有 720P / 360P 带签名 `url`。
 
-```
-s3://ucloud@cn-bj/xpc-bj/<project>/<file>.mp4
-  → https://xpc-bj.cn-bj.ufileos.com/<project>/<file>.mp4
-```
+### 现在的解析流程
 
-该桶是**私有桶**，任何不带签名的访问都会被拒绝：
-
-```json
-{"RetCode":-148643,"ErrMsg":"no authorization found"}
-```
-
-而媒体接口对高清晰度（4K / 1080P）返回的 `url` 字段是**空字符串**，只有 720P / 360P 才带（且是带 `e`/`s`/`sv` 时效签名的 CDN 地址），所以旧脚本给出的 4K 下载链接必然 401。
-
-### 解法：改走官方 CDN 无签名路径
-
-同一份对象在官方 CDN 上可以用「去掉 bucket 段的 key」直接访问，且**不需要签名、不限速**：
+1. 从页面 `#__NEXT_DATA__` 取 `detail.video_library_id`、`detail.media_play_token`、`detail.media_play_expired_at`。
+2. 调媒体接口：
 
 ```
-https://us-xpc5-a.xpccdn.com/<project>/<file>.mp4
+GET https://mod-api.xinpianchang.com/mod/api/v2/media/<mid>?appKey=61a2f329348b3bf77&extend=userInfo%2CuserStatus&token=<media_play_token>&expiredAt=<media_play_expired_at>
 ```
 
-脚本按以下顺序尝试，直到探测通过：
-
-1. `us-xpc5-a.xpccdn.com` —— 实测命中率最高（基本 100%）
-2. `us-xpc5.xpccdn.com` / `us-xpc5-l2.xpccdn.com` —— 兜底，边缘节点偶发 403，带重试
-3. 接口返回的带签名 `url`（有时效，浏览器内可播）
-4. UCloud 对象存储原始地址（最后兜底）
-
-探测判据：`200/206` + 前 1KB 内的 `ftyp` 魔数 + `Content-Range` 总长与接口 `filesize` 一致。
-
-### 接口
-
-```
-GET https://mod-api.xinpianchang.com/mod/api/v2/media/<mid>?appKey=61a2f329348b3bf77
-```
-
-`mid` 取自页面 `#__NEXT_DATA__` 里的 `detail.video_library_id`。响应中 `data.resource.progressive[]` 给出各清晰度的 `quality` / `bitrate` / `width`×`height` / `filesize` / `s3Url`。
-
----
-
-## ⚠️ 已知限制
-
-- 页面若被站点「安全检测」拦截（`#__NEXT_DATA__` 不存在），脚本会提示等待；稍后刷新即可。
-- CDN 边缘节点偶发 403，脚本已做 3 次重试 + 多域名兜底；极端情况下面板会标注「未获取到直链」。
-- 私密作品 / 需登录的作品不在支持范围内。
+3. 取 `data.resource.progressive[]`，对每个带 `url` 的清晰度做探测：`Range: bytes=0-1023` → 期望 `200/206` + 前 1KB 内 `ftyp` 魔数 + `Content-Range` 总长与 `filesize` 一致。
+4. 边缘节点偶发 `403 remote auth failed`，脚本对 401/403 自动重试（4 次）；签名 URL 含 `e`/`s`/`sv` 时效参数且绑定请求 IP，过期或换 IP 后需重新解析。
 
 ---
 

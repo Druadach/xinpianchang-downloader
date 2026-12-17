@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         新片场 4K/超清视频无损直链下载助手
 // @namespace    https://github.com/Druadach/xinpianchang-downloader
-// @version      2.0.0
-// @description  免登录解析新片场视频真实直链，支持 4K/2K/1080P/720P 最高码率一键下载与直链复制（绕过对象存储 401 鉴权）
+// @version      2.1.0
+// @description  免登录解析新片场视频直链（720P/360P），带签名直链探测与一键下载
 // @author       Druadach
 // @match        *://www.xinpianchang.com/a*
 // @match        *://www.xinpianchang.com/article/*
@@ -25,17 +25,14 @@
     const APP_KEY = '61a2f329348b3bf77';
     const API_BASE = 'https://mod-api.xinpianchang.com/mod/api/v2/media/';
 
-    // 对象存储（ucloud 私有桶）无法直接访问，会返回
-    //   {"RetCode":-148643,"ErrMsg":"no authorization found"}
-    // 必须改走官方 CDN 的无签名路径：https://<host>/<bucket 之后的 key>
-    // 实测 us-xpc5-a 命中率最高（基本 100%），另两个作为兜底（有概率 403，故带重试）。
-    const CDN_HOSTS = [
-        'us-xpc5-a.xpccdn.com',
-        'us-xpc5.xpccdn.com',
-        'us-xpc5-l2.xpccdn.com'
-    ];
-
-    const PROBE_ATTEMPTS = 3;      // 单个候选地址的重试次数
+    // 2026-12 起：
+    //  - 媒体接口必须带页面里的 media_play_token + media_play_expired_at，否则 403
+    //    {"status":10031,"message":"invalid play token"}
+    //  - 无签名 CDN 路径（us-xpc5-a / us-xpc5 / us-xpc5-l2）已封：
+    //    403 x-exception-info: deny by request block rule
+    //  - 只有接口返回的带签名 url 还能下（边缘偶发 403 "remote auth failed"，重试即可）
+    //  - 1080p/4K 对匿名用户不再返回 url/s3Url，只有 720p/360p 有 url
+    const PROBE_ATTEMPTS = 4;      // 单个候选地址的重试次数
     const PROBE_TIMEOUT = 12000;   // 单次探测超时（毫秒）
     const RESOLVE_CONCURRENCY = 2; // 并发解析清晰度数量
 
@@ -146,36 +143,11 @@
         return m ? m[1].trim() : null;
     }
 
-    // s3://ucloud@cn-bj/xpc-bj/<key>  ->  { vendor, region, bucket, key }
-    function parseS3(s3Url) {
-        const m = /^s3:\/\/([^@/]+)@([^/]+)\/([^/]+)\/(.+)$/.exec(s3Url || '');
-        if (!m) return null;
-        return { vendor: m[1], region: m[2], bucket: m[3], key: m[4] };
-    }
-
+    // 只保留接口给的带签名地址（无签名 CDN 路径已封）
     function buildCandidates(item) {
         const list = [];
-        const s3 = parseS3(item.s3Url);
-
-        if (s3) {
-            // 1) 官方 CDN 无签名直链（最关键：对象存储私有桶直接访问会 401）
-            CDN_HOSTS.forEach((h) => list.push(`https://${h}/${s3.key}`));
-
-            // 2) 如果接口本身给了带签名 url，用它所在的 host 替换路径再试一次
-            if (item.url) {
-                try {
-                    const host = new URL(item.url).host;
-                    if (!CDN_HOSTS.includes(host)) list.push(`https://${host}/${s3.key}`);
-                } catch (e) { /* ignore */ }
-            }
-
-            // 3) 对象存储原始地址（大概率 401，仅作最后兜底）
-            list.push(`https://${s3.bucket}.${s3.region}.ufileos.com/${s3.key}`);
-        }
-
-        // 4) 接口返回的带签名 url 本身（有时效、可能限制 UA/Referer，浏览器内可播）
         if (item.url) list.push(item.url);
-
+        if (item.backupUrl) list.push(item.backupUrl);
         return [...new Set(list)];
     }
 
@@ -350,8 +322,9 @@
         );
     }
 
-    async function fetchMedia(vid) {
-        const url = `${API_BASE}${vid}?appKey=${APP_KEY}&extend=userInfo%2CuserStatus`;
+    async function fetchMedia(vid, token, expiredAt) {
+        let url = `${API_BASE}${vid}?appKey=${APP_KEY}&extend=userInfo%2CuserStatus`;
+        if (token) url += `&token=${encodeURIComponent(token)}&expiredAt=${encodeURIComponent(expiredAt || '')}`;
         const res = await gmRequest({ method: 'GET', url });
         if (res.status !== 200) throw new Error(`媒体接口返回 ${res.status}`);
         return JSON.parse(res.responseText);
@@ -379,9 +352,10 @@
 
     function statusInfo(stream) {
         if (stream.resolving) return { cls: 'pending', text: '检测中…' };
+        if (!stream.item.url && !stream.item.backupUrl) return { cls: 'bad', text: '无直链（需登录）' };
         const kind = stream.resolved && stream.resolved.kind;
         if (kind === 'direct') return { cls: 'ok', text: '直链可用 ✓' };
-        if (kind === 'signed') return { cls: 'signed', text: '仅签名链接' };
+        if (kind === 'signed') return { cls: 'ok', text: '签名直链可用 ✓' };
         return { cls: 'bad', text: '未获取到直链' };
     }
 
@@ -535,7 +509,9 @@
 
         let media;
         try {
-            media = await fetchMedia(vid);
+            const playToken = detail && (detail.media_play_token || (detail.video && detail.video.token));
+            const playExpired = detail && (detail.media_play_expired_at || (detail.video && detail.video.expiredAt));
+            media = await fetchMedia(vid, playToken, playExpired);
         } catch (e) {
             showMessage(`请求媒体接口失败：${escapeHtml(e.message)}`, true);
             return;
